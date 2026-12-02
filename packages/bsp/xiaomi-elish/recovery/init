@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+mkdir -p /dev/pts /run /var/log /etc/dropbear /sys/kernel/config
+mount -t devpts devpts /dev/pts
+modprobe -q configfs 2>/dev/null || :
+mount -t configfs configfs /sys/kernel/config
+ip link set lo up
+hostname elish-recovery
+
+echo 'Elish recovery: rootfs is not mounted. Partitioning is manual.'
+echo 'USB network: 172.16.42.1; SSH as root using the image root password or key.'
+
+# Probe new devices as their clock, regulator and bus providers become available.
+(
+	while :; do
+		find /sys/devices -name modalias -exec cat {} \; 2>/dev/null |
+			while read -r alias; do modprobe -q "$alias" 2>/dev/null || :; done
+		modprobe -q libcomposite 2>/dev/null || :
+		modprobe -q usb_f_ncm 2>/dev/null || :
+		if ls /sys/class/udc/* >/dev/null 2>&1; then
+			/usr/local/bin/setup-usbgadget-network.sh >> /var/log/usb-gadget.log 2>&1
+			# Rebind after a USB role change or a cable reconnect.
+			gadget=/sys/kernel/config/usb_gadget/g1/UDC
+			if [ -e "$gadget" ] && ! grep -q . "$gadget"; then
+				for udc in /sys/class/udc/*; do
+					echo "${udc##*/}" > "$gadget" 2>> /var/log/usb-gadget.log && break
+				done
+			fi
+		fi
+		sleep 2
+	done
+) &
+/usr/sbin/dropbear -j -k -E -R
+
+# PID 1 never mounts rootfs or runs switch_root, even after the shell exits.
+while :; do
+	setsid sh -c 'exec sh </dev/console >/dev/console 2>&1'
+	sleep 1
+done
