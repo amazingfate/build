@@ -18,6 +18,22 @@ esac
 [[ $# -le 1 ]] || fail "Expected at most one image path"
 image="${1:-/usr/lib/linux-u-boot-edge-xiaomi-elish/u-boot-xiaomi-elish.img}"
 [[ $(id -u) == 0 ]] || fail "Run as root"
+payload=""
+bundle_args=()
+if [[ $# == 0 ]]; then
+	if [[ -s "${image%/*}/recovery.efi" ]]; then
+		payload="${image%/*}/recovery.efi"
+		bundle_args+=(--uki)
+	elif [[ -s "${image%/*}/recovery.itb" ]]; then
+		payload="${image%/*}/recovery.itb"
+	fi
+fi
+if [[ -n "$payload" ]]; then
+	work=$(mktemp -d)
+	trap 'rm -rf "$work"' EXIT
+	python3 /usr/lib/u-boot/elish-bundle-uboot.py "${bundle_args[@]}" "$image" "$payload" "$work/u-boot.img"
+	image="$work/u-boot.img"
+fi
 tr '\0' '\n' < /proc/device-tree/compatible | grep -Eq '^xiaomi,elish(-boe|-csot)?$' ||
 	fail "This device is not Xiaomi Elish"
 [[ -f "$image" && -s "$image" ]] || fail "Image is missing or empty: $image"
